@@ -34,3 +34,43 @@ describe('countOptions', () => {
             'references.proteins.domains.selection' });
     });
 });
+
+describe('countOptions with saved counts and references', () => {
+    test('answers from the saved counts alone when they have every field', async () => {
+        const savedDatabase = {
+            ...database,
+            counters: { findOne: async () => ({ fields: { 'metadata/TYPE': { trajectory: [1, 3], ensemble: [1, 2] } } }) },
+            projects: { find: jest.fn(async () => cursor(projects)) },
+        };
+        expect(await countOptions(savedDatabase, {}, ['metadata.TYPE'], true, true)).toEqual({
+            'metadata.TYPE': { trajectory: [1, 3], ensemble: [1, 2] },
+        });
+        expect(savedDatabase.projects.find).not.toHaveBeenCalled();
+    });
+
+    // Two PDB references share a method, and one project has both
+    const pdbProjects = [
+        { _id: 'p1', mdcount: 2, metadata: { PDBIDS: ['1ABC', '2DEF'] } },
+        { _id: 'p2', mdcount: 3, metadata: { PDBIDS: ['2DEF'] } },
+        { _id: 'p3', mdcount: 4, metadata: { PDBIDS: [] } },
+    ];
+    const pdbs = [{ id: '1ABC', method: 'X-RAY DIFFRACTION' }, { id: '2DEF', method: 'X-RAY DIFFRACTION' }];
+    const pdbDatabase = () => ({
+        REFERENCES: { pdbs: { collectionName: 'pdb_refs', idField: 'id', projectIdsField: 'metadata.PDBIDS' } },
+        projects: { find: async () => cursor(pdbProjects) },
+        pdb_refs: { find: jest.fn(async () => cursor(pdbs)) },
+    });
+
+    test('counts every project once for a value shared by several references', async () => {
+        expect(await countOptions(pdbDatabase(), {}, ['references.pdbs.method'], true, false)).toEqual({
+            'references.pdbs.method': { 'x-ray diffraction': [2, 5] },
+        });
+    });
+
+    test('asks only for the references of the counted projects', async () => {
+        const db = pdbDatabase();
+        await countOptions(db, {}, ['references.pdbs.method'], false, false);
+        const [ referencesQuery ] = db.pdb_refs.find.mock.calls[0];
+        expect(referencesQuery.id.$in.sort()).toEqual(['1ABC', '2DEF']);
+    });
+});

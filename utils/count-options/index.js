@@ -64,7 +64,7 @@ const countOptions = async (database, query, fields, shouldCountMds, useSavedCou
     // Now get the rest of fields which were not already among the saved ones
     const missingFields = new Set([ ...fields ].filter(field => !(field in options)));
     // If there are no missing field left then we are done
-    if (missingFields.length === 0) return lastFixes(options);
+    if (missingFields.size === 0) return lastFixes(options);
     // Options may be fields from projects or references collections
     // Fields in references are headed with the 'references.' label and they are handled separately
     // Start with options from references
@@ -167,10 +167,11 @@ const countOptions = async (database, query, fields, shouldCountMds, useSavedCou
             referenceRequestedProjections.forEach(field => {
                 referencesProjector[field] = true;
             });
-            // Get all references using the custom projector
+            // Get the references of the counted projects using the custom projector
+            // Note that reference ids are strings, so they are not changed by being object keys
             const collection = database[reference.collectionName];
             const referencesCursor = await collection.find(
-                {}, // Get all references, independently from the request origin
+                { [reference.idField]: { $in: Object.keys(referenceIdProjects) } },
                 // Discard the heaviest fields we do not need anyway
                 { projection: referencesProjector },
             );
@@ -211,22 +212,19 @@ const countOptions = async (database, query, fields, shouldCountMds, useSavedCou
                 const fieldSteps = field.split('.');
                 referencesData.forEach(referenceData => {
                     const referenceId = referenceData[reference.idField];
-                    // If the reference id is not among the projects recap then skip it
-                    // There will be no matches from it anyway
-                    // This may happen when we do not target the whole database
+                    // The query already leaves out the references of other projects
+                    // Still skip them here, since they would have no projects to count below
                     if (!(referenceId in referenceIdProjects)) return;
                     getValues(referenceData, fieldSteps, referenceData[reference.idField])
                 });
                 // Convert every reference ids list in the count of projects including any of these reference ids
                 const valueCounts = {};
                 Object.entries(referenceIdsPerValue).forEach(([value, referenceIds]) => {
-                    // Now for each value get all associated project ids
-                    let valueProjects = [];
+                    // Now for each value get the unique ids of all associated projects
+                    const uniqueValueProjects = new Set();
                     referenceIds.forEach(referenceId => {
-                        valueProjects = valueProjects.concat(referenceIdProjects[referenceId]);
+                        referenceIdProjects[referenceId].forEach(projectId => uniqueValueProjects.add(projectId));
                     });
-                    // Get unique project ids
-                    const uniqueValueProjects = new Set(valueProjects);
                     const projectCount = uniqueValueProjects.size;
                     // If the count is 0 then skip this value entirely
                     // This may happen when a reference is orphan (i.e. its associated projects were deleted)
