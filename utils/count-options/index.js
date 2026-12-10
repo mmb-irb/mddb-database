@@ -30,13 +30,6 @@ const countOptions = async (database, query, fields, shouldCountMds, useSavedCou
     // Set the options object to be returned
     // Then all mined data will be written into it
     const options = {};
-    // Objects can not be told apart as values, so keep the fields with objects and their keys to ask for one of them
-    const objectFields = {};
-    const isObject = value => value !== null && typeof value === 'object';
-    const keepObjectKeys = (field, object) => {
-        if (!objectFields[field]) objectFields[field] = new Set();
-        Object.keys(object).forEach(key => objectFields[field].add(key));
-    };
     // First of all check if we have already counted values for the requested query
     if (useSavedCounts) {
         // Note that the values for these fields have the dots replaced by '/' characters
@@ -65,6 +58,24 @@ const countOptions = async (database, query, fields, shouldCountMds, useSavedCou
     const missingFields = new Set([ ...fields ].filter(field => !(field in options)));
     // If there are no missing field left then we are done
     if (missingFields.size === 0) return lastFixes(options);
+    // Count the missing fields from scratch and add them to the saved ones
+    const countedOptions = await countOptionsFromScratch(database, query, missingFields, shouldCountMds);
+    if (countedOptions.error) return countedOptions;
+    return lastFixes({ ...options, ...countedOptions });
+}
+
+// Count the number of projects with the same values for every field, with no saved counts
+const countOptionsFromScratch = async (database, query, fields, shouldCountMds) => {
+    // Set the options object to be returned
+    // Then all mined data will be written into it
+    const options = {};
+    // Objects can not be told apart as values, so keep the fields with objects and their keys to ask for one of them
+    const objectFields = {};
+    const isObject = value => value !== null && typeof value === 'object';
+    const keepObjectKeys = (field, object) => {
+        if (!objectFields[field]) objectFields[field] = new Set();
+        Object.keys(object).forEach(key => objectFields[field].add(key));
+    };
     // Options may be fields from projects or references collections
     // Fields in references are headed with the 'references.' label and they are handled separately
     // Start with options from references
@@ -75,7 +86,7 @@ const countOptions = async (database, query, fields, shouldCountMds, useSavedCou
     // Keep a set with the references included in the projection
     const requestedReferences = new Set();
     // First separate reference fields from project fields
-    for (const field of missingFields) {
+    for (const field of fields) {
         // If this field has not the reference header either then it is a project field
         if (!field.startsWith(REFERENCE_HEADER)) {
             requestedProjections.projects.push(field);
